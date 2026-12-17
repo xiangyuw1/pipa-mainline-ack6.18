@@ -1,0 +1,3 @@
+[submodule "out-pipa"]
+	path = out-pipa
+	url = ../pipa-kernel-build.git
