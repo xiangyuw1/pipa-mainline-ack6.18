@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/*
+ * Pipa A650 KonaBess v2 profile, shared by speed bins 0-3.
+ * The exported OPP values are RPMh levels. KGSL adds the idle entry.
+ */
+
+#address-cells = <1>;
+#size-cells = <0>;
+qcom,initial-pwrlevel = <4>;
+
+powerlevel@0 {
+	reg = <0>;
+	qcom,gpu-freq = <683000000>;
+	qcom,level = <RPMH_REGULATOR_LEVEL_NOM>;
+	qcom,bus-freq-ddr7 = <11>;
+	qcom,bus-min-ddr7 = <11>;
+	qcom,bus-max-ddr7 = <11>;
+	qcom,bus-freq-ddr8 = <11>;
+	qcom,bus-min-ddr8 = <11>;
+	qcom,bus-max-ddr8 = <11>;
+};
+
+powerlevel@1 {
+	reg = <1>;
+	qcom,gpu-freq = <610000000>;
+	qcom,level = <RPMH_REGULATOR_LEVEL_SVS_L0>;
+	qcom,bus-freq-ddr7 = <9>;
+	qcom,bus-min-ddr7 = <9>;
+	qcom,bus-max-ddr7 = <11>;
+	qcom,bus-freq-ddr8 = <9>;
+	qcom,bus-min-ddr8 = <9>;
+	qcom,bus-max-ddr8 = <11>;
+};
+
+powerlevel@2 {
+	reg = <2>;
+	qcom,gpu-freq = <510000000>;
+	qcom,level = <RPMH_REGULATOR_LEVEL_LOW_SVS_L1>;
+	qcom,bus-freq-ddr7 = <9>;
+	qcom,bus-min-ddr7 = <9>;
+	qcom,bus-max-ddr7 = <9>;
+	qcom,bus-freq-ddr8 = <9>;
+	qcom,bus-min-ddr8 = <9>;
+	qcom,bus-max-ddr8 = <9>;
+};
+
+powerlevel@3 {
+	reg = <3>;
+	qcom,gpu-freq = <410000000>;
+	qcom,level = <RPMH_REGULATOR_LEVEL_RETENTION>;
+	qcom,bus-freq-ddr7 = <8>;
+	qcom,bus-min-ddr7 = <6>;
+	qcom,bus-max-ddr7 = <9>;
+	qcom,bus-freq-ddr8 = <8>;
+	qcom,bus-min-ddr8 = <6>;
+	qcom,bus-max-ddr8 = <9>;
+};
+
+powerlevel@4 {
+	reg = <4>;
+	qcom,gpu-freq = <335000000>;
+	qcom,level = <RPMH_REGULATOR_LEVEL_RETENTION>;
+	qcom,bus-freq-ddr7 = <3>;
+	qcom,bus-min-ddr7 = <2>;
+	qcom,bus-max-ddr7 = <9>;
+	qcom,bus-freq-ddr8 = <3>;
+	qcom,bus-min-ddr8 = <2>;
+	qcom,bus-max-ddr8 = <9>;
+};

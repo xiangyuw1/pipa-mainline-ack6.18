@@ -51,6 +51,24 @@
 		/* Raw fuses 2/3 map to native supported-hw bits 3/2. */
 		qcom,gpu-pwrlevel-bins {
 			compatible = "qcom,gpu-pwrlevel-bins";
+#ifdef PIPA_GPU_KONABESS
+			qcom,gpu-pwrlevels-0 {
+				qcom,speed-bin = <0>;
+#include "sm8250-xiaomi-pipa-gpu-levels.dtsi"
+			};
+			qcom,gpu-pwrlevels-1 {
+				qcom,speed-bin = <1>;
+#include "sm8250-xiaomi-pipa-gpu-levels.dtsi"
+			};
+			qcom,gpu-pwrlevels-2 {
+				qcom,speed-bin = <2>;
+#include "sm8250-xiaomi-pipa-gpu-levels.dtsi"
+			};
+			qcom,gpu-pwrlevels-3 {
+				qcom,speed-bin = <3>;
+#include "sm8250-xiaomi-pipa-gpu-levels.dtsi"
+			};
+#else
 			qcom,gpu-pwrlevels-0 {
 				#address-cells = <1>;
 				#size-cells = <0>;
@@ -350,6 +368,7 @@
 					qcom,bus-max-ddr8 = <9>;
 				};
 			};
+#endif
 		};
 		zap-shader {
 			memory-region = <&gpu_mem>;

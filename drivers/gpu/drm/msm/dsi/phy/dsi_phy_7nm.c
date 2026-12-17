@@ -644,7 +644,6 @@ static int dsi_pll_7nm_clk_determine_rate(struct clk_hw *hw,
 }
 
 
-extern void pipa_smmu_dump_faults(void);
 void pipa_dsi_phy_ensure_pll(void);
 void pipa_dsi_phy_ensure_pll(void)
 {
@@ -656,7 +655,6 @@ void pipa_dsi_phy_ensure_pll(void)
 	ctrl = readl(pll->phy->base + REG_DSI_7nm_PHY_CMN_PLL_CNTRL);
 	if (pll->phy->pll_on && !(ctrl & BIT(0))) {
 		pr_err("pipa-phy-fix: phy0 pll_on=1 but CMN_PLL_CNTRL=%#x, re-running vco_prepare!\n", ctrl);
-		pipa_smmu_dump_faults();
 		dsi_pll_7nm_vco_prepare(pll->phy->vco_hw);
 	}
 }
