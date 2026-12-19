@@ -5,7 +5,6 @@
  */
 
 #include <linux/clk.h>
-#include <linux/file.h>
 #include <linux/interconnect.h>
 #include <linux/iopoll.h>
 #include <linux/of_device.h>
@@ -17,6 +16,7 @@
 #include <linux/msm_kgsl.h>
 #include <linux/units.h>
 #include <soc/qcom/dcvs.h>
+#include <soc/qcom/pipa-powerhal.h>
 
 #include "kgsl_device.h"
 #include "kgsl_bus.h"
@@ -85,27 +85,6 @@ u32 kgsl_pwrctrl_min_level(const struct kgsl_pwrctrl *pwr)
 		return pwr->min_render_pwrlevel;
 
 	return max(READ_ONCE(pwr->min_pwrlevel), READ_ONCE(pwr->max_pwrlevel));
-}
-
-static bool pipa_powerhal_writer(void)
-{
-	struct name_snapshot name;
-	struct file *exe;
-	bool match;
-
-	if (!of_machine_is_compatible("xiaomi,pipa"))
-		return false;
-
-	exe = get_task_exe_file(current);
-	if (!exe)
-		return false;
-
-	take_dentry_name_snapshot(&name, exe->f_path.dentry);
-	match = !strcmp(name.name.name, "android.hardware.power-service.lineage-libperfmgr");
-	release_dentry_name_snapshot(&name);
-	fput(exe);
-
-	return match;
 }
 
 /**

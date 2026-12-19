@@ -2,6 +2,8 @@
 # CPUfreq core
 obj-$(CONFIG_CPU_FREQ)			+= cpufreq.o freq_table.o
 
+obj-$(CONFIG_PIPA_POWERHAL_CPUFREQ)	+= pipa-powerhal.o
+
 # CPUfreq stats
 obj-$(CONFIG_CPU_FREQ_STAT)             += cpufreq_stats.o
 

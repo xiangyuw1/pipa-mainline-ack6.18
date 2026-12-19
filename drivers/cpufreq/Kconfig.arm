@@ -169,6 +169,15 @@ config ARM_QCOM_CPUFREQ_HW
 	  The driver implements the cpufreq interface for this HW engine.
 	  Say Y if you want to support CPUFreq HW.
 
+config PIPA_POWERHAL_CPUFREQ
+	bool "Filter persistent Lineage PowerHAL rendering floors on Xiaomi Pad 6"
+	depends on ARM_QCOM_CPUFREQ_HW=y
+	help
+	  On pipa, use the little cluster interaction vote to distinguish
+	  touch boosts from persistent GPU composition requests. Leave other
+	  minimum frequency votes and all maximum frequencies unchanged.
+	  Enable only with the matching Lineage libperfmgr powerhint profile.
+
 config ARM_RASPBERRYPI_CPUFREQ
 	tristate "Raspberry Pi cpufreq support"
 	depends on CLK_RASPBERRYPI || COMPILE_TEST

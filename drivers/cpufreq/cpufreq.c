@@ -34,6 +34,8 @@
 #include <trace/events/power.h>
 #include <trace/hooks/cpufreq.h>
 
+#include "pipa-powerhal.h"
+
 static LIST_HEAD(cpufreq_policy_list);
 
 /* Macros to iterate over CPU policies */
@@ -760,6 +762,15 @@ static ssize_t show_scaling_cur_freq(struct cpufreq_policy *policy, char *buf)
 	return ret;
 }
 
+static int cpufreq_update_sysfs_request(struct cpufreq_policy *policy,
+					struct freq_qos_request *req, unsigned long val)
+{
+	if (IS_ENABLED(CONFIG_PIPA_POWERHAL_CPUFREQ) && req == policy->min_freq_req)
+		return pipa_update_min_freq(policy, val);
+
+	return freq_qos_update_request(req, val);
+}
+
 /*
  * cpufreq_per_cpu_attr_write() / store_##file_name() - sysfs write access
  */
@@ -774,7 +785,7 @@ static ssize_t store_##file_name					\
 	if (ret)							\
 		return ret;						\
 									\
-	ret = freq_qos_update_request(policy->object##_freq_req, val);\
+	ret = cpufreq_update_sysfs_request(policy, policy->object##_freq_req, val);\
 	return ret >= 0 ? count : ret;					\
 }
 
@@ -1370,6 +1381,9 @@ static void cpufreq_policy_free(struct cpufreq_policy *policy)
 	for_each_cpu(cpu, policy->related_cpus)
 		per_cpu(cpufreq_cpu_data, cpu) = NULL;
 	write_unlock_irqrestore(&cpufreq_driver_lock, flags);
+
+	if (IS_ENABLED(CONFIG_PIPA_POWERHAL_CPUFREQ))
+		pipa_forget_min_freq(policy);
 
 	freq_qos_remove_notifier(&policy->constraints, FREQ_QOS_MAX,
 				 &policy->nb_max);
