@@ -7,6 +7,13 @@
 #include <linux/mm.h>
 #include <linux/of.h>
 
+#define PIPA_GPU_LAUNCH_MS	1200
+#define PIPA_GPU_TOUCH_MS	350
+
+#if IS_ENABLED(CONFIG_PIPA_POWERHAL_CPUFREQ)
+unsigned int pipa_gpu_floor(unsigned int idle_level, bool render_timer);
+#endif
+
 static inline bool pipa_powerhal_writer(void)
 {
 	struct name_snapshot snapshot;

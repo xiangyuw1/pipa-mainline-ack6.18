@@ -257,9 +257,12 @@ static int kgsl_devfreq_target(struct device *dev, unsigned long *freq, u32 flag
 				level = i;
 				break;
 			}
-		if (level != pwr->active_pwrlevel)
-			kgsl_pwrctrl_pwrlevel_change(device, level);
 	}
+
+	/* A coalesced PowerHAL vote can change the floor without a GPU write. */
+	if (level != pwr->active_pwrlevel ||
+	    (READ_ONCE(pwr->boost_until_ns) && level > kgsl_pwrctrl_min_level(pwr)))
+		kgsl_pwrctrl_pwrlevel_change(device, level);
 
 	*freq = kgsl_pwrctrl_active_freq(pwr);
 

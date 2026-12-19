@@ -67,24 +67,27 @@ static void _gpu_clk_prepare_enable(struct kgsl_device *device,
 static void _bimc_clk_prepare_enable(struct kgsl_device *device,
 				struct clk *clk, const char *name);
 
-/*
- * Pipa's libperfmgr writes level 0 and a 10 s idle timer for both LAUNCH
- * and EXPENSIVE_RENDERING. Only LAUNCH has a bounded GPU floor (1200 ms).
- * Evaluate the pair at use time since the two sysfs writes can arrive in
- * either order. Leave the requested level intact for other timer settings.
- */
 #define PIPA_RENDER_IDLE_MS	10000
-#define PIPA_LAUNCH_MS		1200
 
 u32 kgsl_pwrctrl_min_level(const struct kgsl_pwrctrl *pwr)
 {
+	u32 level = READ_ONCE(pwr->min_pwrlevel);
 	u64 until = READ_ONCE(pwr->boost_until_ns);
 
-	if (until && atomic64_read(&pwr->interval_timeout) == PIPA_RENDER_IDLE_MS &&
-	    ktime_get_boottime_ns() >= until)
-		return pwr->min_render_pwrlevel;
+	if (until) {
+		bool render = atomic64_read(&pwr->interval_timeout) == PIPA_RENDER_IDLE_MS;
 
-	return max(READ_ONCE(pwr->min_pwrlevel), READ_ONCE(pwr->max_pwrlevel));
+#if IS_ENABLED(CONFIG_PIPA_POWERHAL_CPUFREQ)
+		/* The CPU vote also disambiguates level 0 before idle_timer is written. */
+		level = pipa_gpu_floor(pwr->min_render_pwrlevel, render);
+#else
+		/* Without CPU hints, retain the original bounded rendering boost. */
+		if (render && ktime_get_boottime_ns() >= until)
+			level = pwr->min_render_pwrlevel;
+#endif
+	}
+
+	return max(level, READ_ONCE(pwr->max_pwrlevel));
 }
 
 /**
@@ -444,7 +447,7 @@ static void kgsl_pwrctrl_min_pwrlevel_set(struct kgsl_device *device,
 
 	WRITE_ONCE(pwr->min_pwrlevel, level);
 	WRITE_ONCE(pwr->boost_until_ns, powerhal ?
-		   ktime_get_boottime_ns() + PIPA_LAUNCH_MS * NSEC_PER_MSEC : 0);
+		   ktime_get_boottime_ns() + PIPA_GPU_LAUNCH_MS * NSEC_PER_MSEC : 0);
 
 	/* Update the current level using the new limit */
 	kgsl_pwrctrl_pwrlevel_change(device, pwr->active_pwrlevel);
