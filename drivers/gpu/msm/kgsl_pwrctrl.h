@@ -148,6 +148,8 @@ struct kgsl_pwrctrl {
 	unsigned int default_pwrlevel;
 	unsigned int max_pwrlevel;
 	unsigned int min_pwrlevel;
+	/** @boost_until_ns: Pipa PowerHAL launch deadline in boottime, or zero */
+	u64 boost_until_ns;
 	unsigned int min_render_pwrlevel;
 	unsigned int num_pwrlevels;
 	unsigned int throttle_mask;
@@ -202,6 +204,7 @@ struct kgsl_pwrctrl {
 };
 
 int kgsl_pwrctrl_init(struct kgsl_device *device);
+u32 kgsl_pwrctrl_min_level(const struct kgsl_pwrctrl *pwr);
 void kgsl_pwrctrl_close(struct kgsl_device *device);
 void kgsl_timer(struct timer_list *t);
 void kgsl_pre_hwaccess(struct kgsl_device *device);

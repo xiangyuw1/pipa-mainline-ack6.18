@@ -331,7 +331,7 @@ static int kgsl_devfreq_get_dev_status(struct device *dev,
 		last_b->ram_wait = device->pwrscale.accum_stats.ram_wait;
 		last_b->buslevel = device->pwrctrl.cur_dcvs_buslevel;
 
-		pwrlevel = &pwrctrl->pwrlevels[pwrctrl->min_pwrlevel];
+		pwrlevel = &pwrctrl->pwrlevels[kgsl_pwrctrl_min_level(pwrctrl)];
 		last_b->gpu_minfreq = pwrlevel->gpu_freq;
 	}
 

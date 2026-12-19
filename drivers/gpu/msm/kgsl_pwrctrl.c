@@ -5,6 +5,7 @@
  */
 
 #include <linux/clk.h>
+#include <linux/file.h>
 #include <linux/interconnect.h>
 #include <linux/iopoll.h>
 #include <linux/of_device.h>
@@ -66,6 +67,47 @@ static void _gpu_clk_prepare_enable(struct kgsl_device *device,
 static void _bimc_clk_prepare_enable(struct kgsl_device *device,
 				struct clk *clk, const char *name);
 
+/*
+ * Pipa's libperfmgr writes level 0 and a 10 s idle timer for both LAUNCH
+ * and EXPENSIVE_RENDERING. Only LAUNCH has a bounded GPU floor (1200 ms).
+ * Evaluate the pair at use time since the two sysfs writes can arrive in
+ * either order. Leave the requested level intact for other timer settings.
+ */
+#define PIPA_RENDER_IDLE_MS	10000
+#define PIPA_LAUNCH_MS		1200
+
+u32 kgsl_pwrctrl_min_level(const struct kgsl_pwrctrl *pwr)
+{
+	u64 until = READ_ONCE(pwr->boost_until_ns);
+
+	if (until && atomic64_read(&pwr->interval_timeout) == PIPA_RENDER_IDLE_MS &&
+	    ktime_get_boottime_ns() >= until)
+		return pwr->min_render_pwrlevel;
+
+	return max(READ_ONCE(pwr->min_pwrlevel), READ_ONCE(pwr->max_pwrlevel));
+}
+
+static bool pipa_powerhal_writer(void)
+{
+	struct name_snapshot name;
+	struct file *exe;
+	bool match;
+
+	if (!of_machine_is_compatible("xiaomi,pipa"))
+		return false;
+
+	exe = get_task_exe_file(current);
+	if (!exe)
+		return false;
+
+	take_dentry_name_snapshot(&name, exe->f_path.dentry);
+	match = !strcmp(name.name.name, "android.hardware.power-service.lineage-libperfmgr");
+	release_dentry_name_snapshot(&name);
+	fput(exe);
+
+	return match;
+}
+
 /**
  * _adjust_pwrlevel() - Given a requested power level do bounds checking on the
  * constraints and return the nearest possible level
@@ -83,7 +125,7 @@ static u32 _adjust_pwrlevel(struct kgsl_pwrctrl *pwr, u32 level, struct kgsl_pwr
 	/* Ensure that max pwrlevel is within pmqos max limit */
 	u32 max_pwrlevel = max_t(u32, pwr->max_pwrlevel, thermal_pwrlevel);
 	/* Ensure that min pwrlevel is within thermal limit */
-	u32 min_pwrlevel = max_t(u32, pwr->min_pwrlevel, thermal_pwrlevel);
+	u32 min_pwrlevel = max_t(u32, kgsl_pwrctrl_min_level(pwr), thermal_pwrlevel);
 
 	switch (pwrc->type) {
 	case KGSL_CONSTRAINT_PWRLEVEL: {
@@ -386,10 +428,9 @@ static ssize_t max_pwrlevel_store(struct device *dev,
 	mutex_lock(&device->mutex);
 
 	/* You can't set a maximum power level lower than the minimum */
-	if (level > pwr->min_pwrlevel)
-		level = pwr->min_pwrlevel;
+	level = min(level, kgsl_pwrctrl_min_level(pwr));
 
-	pwr->max_pwrlevel = level;
+	WRITE_ONCE(pwr->max_pwrlevel, level);
 
 	/* Update the current level using the new limit */
 	kgsl_pwrctrl_pwrlevel_change(device, pwr->active_pwrlevel);
@@ -409,7 +450,7 @@ static ssize_t max_pwrlevel_show(struct device *dev,
 }
 
 static void kgsl_pwrctrl_min_pwrlevel_set(struct kgsl_device *device,
-					int level)
+					unsigned int level, bool powerhal)
 {
 	struct kgsl_pwrctrl *pwr = &device->pwrctrl;
 
@@ -422,7 +463,9 @@ static void kgsl_pwrctrl_min_pwrlevel_set(struct kgsl_device *device,
 	if (level < pwr->max_pwrlevel)
 		level = pwr->max_pwrlevel;
 
-	pwr->min_pwrlevel = level;
+	WRITE_ONCE(pwr->min_pwrlevel, level);
+	WRITE_ONCE(pwr->boost_until_ns, powerhal ?
+		   ktime_get_boottime_ns() + PIPA_LAUNCH_MS * NSEC_PER_MSEC : 0);
 
 	/* Update the current level using the new limit */
 	kgsl_pwrctrl_pwrlevel_change(device, pwr->active_pwrlevel);
@@ -442,7 +485,7 @@ static ssize_t min_pwrlevel_store(struct device *dev,
 	if (ret)
 		return ret;
 
-	kgsl_pwrctrl_min_pwrlevel_set(device, level);
+	kgsl_pwrctrl_min_pwrlevel_set(device, level, !level && pipa_powerhal_writer());
 
 	return count;
 }
@@ -453,7 +496,7 @@ static ssize_t min_pwrlevel_show(struct device *dev,
 	struct kgsl_device *device = dev_get_drvdata(dev);
 	struct kgsl_pwrctrl *pwr = &device->pwrctrl;
 
-	return scnprintf(buf, PAGE_SIZE, "%u\n", pwr->min_pwrlevel);
+	return scnprintf(buf, PAGE_SIZE, "%u\n", kgsl_pwrctrl_min_level(pwr));
 }
 
 static ssize_t num_pwrlevels_show(struct device *dev,
@@ -881,7 +924,7 @@ static ssize_t _min_clock_mhz_show(struct kgsl_device *device,
 	struct kgsl_pwrctrl *pwr = &device->pwrctrl;
 
 	return scnprintf(buf, PAGE_SIZE, "%d\n",
-			pwr->pwrlevels[pwr->min_pwrlevel].gpu_freq / 1000000);
+			pwr->pwrlevels[kgsl_pwrctrl_min_level(pwr)].gpu_freq / 1000000);
 }
 
 
@@ -909,7 +952,7 @@ static ssize_t _min_clock_mhz_store(struct kgsl_device *device,
 	level = _get_nearest_pwrlevel(pwr, freq);
 
 	if (level >= 0)
-		kgsl_pwrctrl_min_pwrlevel_set(device, level);
+		kgsl_pwrctrl_min_pwrlevel_set(device, level, false);
 
 	return count;
 }
