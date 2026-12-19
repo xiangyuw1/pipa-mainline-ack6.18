@@ -1,6 +1,6 @@
 # 小米平板 6（pipa）HEVC Main 10 硬解与 ROM 适配
 
-内核提交 `1dbd1a9ef` 修复了 Venus 解码器的 HEVC Profile 枚举。使用匹配的内核与 `vendor_dlkm.img` 后，现有 V4L2 Codec2 可以识别 Main 10，无需 KernelSU。要让系统播放器自动播放本次测试的 Dolby Vision 样片，ROM 还需处理基础层回退、High Tier 匹配和帧率取整。
+本补丁修复了 Venus 解码器的 HEVC Profile 枚举。使用匹配的内核与 `vendor_dlkm.img` 后，现有 V4L2 Codec2 可以识别 Main 10，无需 KernelSU。要让系统播放器自动播放本次测试的 Dolby Vision 样片，ROM 还需处理基础层回退、High Tier 匹配和帧率取整。
 
 ## 内核改动与部署
 
@@ -8,7 +8,7 @@
 
 [pipa_defconfig](../../arch/arm64/configs/pipa_defconfig) 使用 `CONFIG_VIDEO_QCOM_VENUS=m`。当前 pipa 打包流程将签名后的 `venus-dec.ko` 放在 `/vendor_dlkm/lib/modules/`。只更新 `boot.img` 会继续加载旧模块。发布时应使用同一构建、签名匹配的内核与模块镜像，避免混用不同构建的产物。
 
-验证时先禁用临时视频兼容模块并重启，避免运行时替换干扰判断。依次检查以下结果。
+如果安装过临时视频兼容模块，请先禁用并重启，避免运行时替换干扰判断。依次检查以下结果。
 
 1. 对解码节点（实测为 `/dev/video0`）调用 `VIDIOC_QUERYCTRL` 查询 HEVC Profile，再用 `VIDIOC_QUERYMENU` 遍历有效菜单项。修复前查询返回 `EINVAL`，修复后可读到 Main 和 Main 10。
 2. 用 `MediaCodecList` 查看 `c2.v4l2.hevc.decoder` 的 `video/hevc` 能力。实测 Profile 从仅 Main 变为 Main 和 Main 10。
@@ -16,7 +16,7 @@
 
 ## ROM 原生适配建议
 
-以下为 ROM 维护者的集成建议。本仓库仅合入驱动和说明。实际源码目录、模块名和打包分区以目标 ROM 的构建配置为准。
+以下为 ROM 维护者的集成建议。本补丁仅包含驱动和说明，临时媒体兼容插件及 KernelSU 测试包未随附。实际源码目录、模块名和打包分区以目标 ROM 的构建配置为准。
 
 ### 1. 在播放器或媒体框架中选择兼容基础层
 
@@ -51,19 +51,3 @@ Main 10 是 Profile，High Tier 是另一项约束。实测设备的 Codec2 只�
 | 720p H.264 | `c2.v4l2.avc.decoder` | 24 / 24 / 24 |
 
 ROM 原生集成后，应在不加载临时插件的环境重复上述测试，再检查系统相册、音画同步、HDR 色彩、长片播放及跳转。当前仅验证解码和 Surface 收帧。ADB 下的 MediaPlayer 测试另有 `-1010` 回调，未确认系统相册是否会出现相同问题。
-
-## 本地临时验证包
-
-此前在测试工作区生成了 `out-pipa/dist/video-fix/pipa-venus-video.zip`。该包、插件和辅助脚本未随内核提交分发。测试包校验 ROM、内核、媒体库和模块版本，通过后在 Venus 空闲时加载签名驱动，并临时挂载 MP4 兼容插件。更新 ROM、媒体 APEX 或内核后需重新核对版本。
-
-使用该包时，可检查 `/data/adb/modules/pipa_venus_video/video.log` 末尾是否有 `Pipa video active`。禁用或卸载该 KernelSU 模块并重启可撤销临时挂载和运行时模块替换。已刷入的分区镜像不会随之回退。
-
-保留了本地辅助文件的测试工作区可从仓库根目录依次执行以下命令。第一步需要已构建的 out-pipa 树、匹配的签名密钥及原有 dlkm 模块，第二步使用 Linux NDK r29、g++ 和 AArch64 binutils，第三步使用 SDK 36、Java 11 以上及连接平板的 ADB。
-
-```sh
-bash tools/pipa-video/kernel.sh
-bash tools/pipa-video/build.sh
-ADB=adb.exe bash tools/pipa-video/verify.sh
-```
-
-本地插件接口头文件来自 [AOSP MediaExtractorPluginApi.h](https://android.googlesource.com/platform/frameworks/av/+/refs/heads/main/include/media/MediaExtractorPluginApi.h)，将平台私有的 `status_t` 替换为等价的 NDK 可用类型。
