@@ -627,11 +627,6 @@ static void ath11k_pci_aspm_disable(struct ath11k_pci *ab_pci)
 
 static void ath11k_pci_aspm_restore(struct ath11k_pci *ab_pci)
 {
-	if (ab_pci->ab->hw_rev == ATH11K_HW_QCA6390_HW20) {
-		clear_bit(ATH11K_PCI_ASPM_RESTORE, &ab_pci->flags);
-		return;
-	}
-
 	if (test_and_clear_bit(ATH11K_PCI_ASPM_RESTORE, &ab_pci->flags))
 		pcie_capability_clear_and_set_word(ab_pci->pdev, PCI_EXP_LNKCTL,
 						   PCI_EXP_LNKCTL_ASPMC,
@@ -897,6 +892,7 @@ static void ath11k_pci_hif_ce_irq_disable(struct ath11k_base *ab)
 static int ath11k_pci_start(struct ath11k_base *ab)
 {
 	struct ath11k_pci *ab_pci = ath11k_pci_priv(ab);
+	u16 ctl;
 
 	/* TODO: for now don't restore ASPM in case of single MSI
 	 * vector as MHI register reading in M2 causes system hang.
@@ -905,6 +901,13 @@ static int ath11k_pci_start(struct ath11k_base *ab)
 		ath11k_pci_aspm_restore(ab_pci);
 	else
 		ath11k_info(ab, "leaving PCI ASPM disabled to avoid MHI M2 problems\n");
+
+	if (ab->hw_rev == ATH11K_HW_QCA6390_HW20 &&
+	    of_machine_is_compatible("xiaomi,pipa") &&
+	    !pcie_capability_read_word(ab_pci->pdev, PCI_EXP_LNKCTL, &ctl))
+		ath11k_info(ab, "pipa-aspm: saved=%#x actual=%#x L0s=%d L1=%d\n",
+			    ab_pci->link_ctl, ctl, !!(ctl & PCI_EXP_LNKCTL_ASPM_L0S),
+			    !!(ctl & PCI_EXP_LNKCTL_ASPM_L1));
 
 	ath11k_pcic_start(ab);
 

@@ -481,6 +481,23 @@ static void dwc3_qcom_enable_interrupts(struct dwc3_qcom *qcom)
 		dwc3_qcom_enable_port_interrupts(&qcom->ports[i]);
 }
 
+/* Sample the latched events only while the glue clocks are running. */
+static void dwc3_qcom_pipa_phy_log(struct dwc3_qcom *qcom, const char *phase)
+{
+	u32 events, hs;
+
+	if (!qcom->pipa_psy_registered)
+		return;
+
+	events = readl(qcom->qscratch_base + pwr_evnt_irq_stat_reg[0]);
+	hs = readl(qcom->qscratch_base + QSCRATCH_HS_PHY_CTRL);
+	dev_info(qcom->dev,
+		 "pipa-phy: %s vbus=%d hs=%#x events=%#x in_l2=%d out_l2=%d\n",
+		 phase, qcom->pipa_vbus_present, hs, events,
+		 !!(events & PWR_EVNT_LPM_IN_L2_MASK),
+		 !!(events & PWR_EVNT_LPM_OUT_L2_MASK));
+}
+
 static int dwc3_qcom_suspend(struct dwc3_qcom *qcom, bool wakeup)
 {
 	u32 val;
@@ -540,6 +557,9 @@ static int dwc3_qcom_resume(struct dwc3_qcom *qcom, bool wakeup)
 	ret = dwc3_qcom_interconnect_enable(qcom);
 	if (ret)
 		dev_warn(qcom->dev, "failed to enable interconnect: %d\n", ret);
+
+	if (qcom->pm_suspended)
+		dwc3_qcom_pipa_phy_log(qcom, "resume");
 
 	/* Clear existing events from PHY related to L2 in/out */
 	for (i = 0; i < qcom->num_ports; i++) {
@@ -948,9 +968,17 @@ static int __maybe_unused dwc3_qcom_pm_suspend(struct device *dev)
 
 	/* Child suspend has retained the gadget: leave clocks/ICC/PHY live. */
 	if (dwc && dwc->pipa_gadget_retained) {
+		dev_info(dev, "pipa-phy: gadget retained vbus=%d\n",
+			 qcom->pipa_vbus_present);
 		qcom->pm_suspended = true;
 		return 0;
 	}
+
+	if (!qcom->is_suspended)
+		dwc3_qcom_pipa_phy_log(qcom, "suspend");
+	else if (qcom->pipa_psy_registered)
+		dev_info(dev, "pipa-phy: already suspended vbus=%d\n",
+			 qcom->pipa_vbus_present);
 
 	ret = dwc3_qcom_suspend(qcom, wakeup);
 	if (ret)
