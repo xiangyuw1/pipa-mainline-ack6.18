@@ -2657,7 +2657,11 @@ int ath11k_core_init(struct ath11k_base *ab)
 	int ret;
 
 	dmi_id = dmi_first_match(ath11k_pm_quirk_table);
-	if (dmi_id)
+	/* Pipa can lose PCIe access after powering down the idle radio. */
+	if (ab->hw_rev == ATH11K_HW_QCA6390_HW20 &&
+	    of_machine_is_compatible("xiaomi,pipa"))
+		ab->pm_policy = ATH11K_PM_WOW;
+	else if (dmi_id)
 		ab->pm_policy = (kernel_ulong_t)dmi_id->driver_data;
 	else
 		ab->pm_policy = ATH11K_PM_DEFAULT;

@@ -721,6 +721,12 @@ static void ath11k_pci_coredump_download(struct ath11k_base *ab)
 	void *buf;
 	u32 dump_seg_sz[FW_CRASH_DUMP_TYPE_MAX] = {};
 
+	/* A failed resume can leave MHI unprepared when recovery runs. */
+	if (!mhi_ctrl->bhie || !mhi_ctrl->rddm_image || !mhi_ctrl->fbc_image) {
+		ath11k_warn(ab, "Skipping firmware dump: MHI is not prepared\n");
+		return;
+	}
+
 	ath11k_mhi_coredump(mhi_ctrl, false);
 
 	len = ath11k_pci_coredump_calculate_size(ab, dump_seg_sz);
