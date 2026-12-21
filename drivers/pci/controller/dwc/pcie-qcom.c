@@ -10,6 +10,7 @@
 
 #include <linux/clk.h>
 #include <soc/qcom/pipa-pcie.h>
+#include <soc/qcom/pipa-sleep.h>
 #include <linux/crc8.h>
 #include <linux/debugfs.h>
 #include <linux/delay.h>
@@ -2042,6 +2043,58 @@ err_pm_runtime_put:
 }
 
 #ifdef CONFIG_PIPA_PCIE_DRV
+/* MiCode pipa-t-oss msm_pcie_prevent_l1/allow_l1. The MHI PM mutex
+ * serializes this temporary override. Leave the PCI core policy intact.
+ */
+void pipa_pcie_release_l0(struct pipa_l0_guard *guard)
+{
+	u32 val = readl(guard->parf + PARF_PM_CTRL);
+
+	val = (val & ~REQ_NOT_ENTR_L1) | guard->inhibit;
+	writel(val, guard->parf + PARF_PM_CTRL);
+	if (guard->l1)
+		pcie_capability_set_word(guard->root, PCI_EXP_LNKCTL, guard->l1);
+}
+
+int pipa_pcie_hold_l0(struct pci_dev *pdev, struct pipa_l0_guard *guard)
+{
+	struct pci_host_bridge *bridge = pci_find_host_bridge(pdev->bus);
+	struct device *dev = bridge->dev.parent;
+	struct qcom_pcie *pcie;
+	u32 val;
+	u16 ctl;
+	int ret;
+
+	if (!dev || !of_device_is_compatible(dev->of_node, "qcom,pcie-sm8250"))
+		return -ENODEV;
+	pcie = dev_get_drvdata(dev);
+	if (!pcie || pcie->pci->pp.bridge != bridge || pcie->drv_gated)
+		return -ENODEV;
+
+	guard->root = pci_upstream_bridge(pdev);
+	if (!guard->root || pcie_capability_read_word(guard->root, PCI_EXP_LNKCTL, &ctl) ||
+	    ctl == U16_MAX)
+		return -EIO;
+	guard->parf = pcie->parf;
+	guard->l1 = ctl & PCI_EXP_LNKCTL_ASPM_L1;
+	if (guard->l1 && pcie_capability_clear_word(guard->root, PCI_EXP_LNKCTL,
+						    PCI_EXP_LNKCTL_ASPM_L1))
+		return -EIO;
+
+	val = readl(guard->parf + PARF_PM_CTRL);
+	guard->inhibit = val & REQ_NOT_ENTR_L1;
+	writel(val | REQ_NOT_ENTR_L1, guard->parf + PARF_PM_CTRL);
+	ret = readl_poll_timeout(guard->parf + PARF_LTSSM, val,
+				 (val & GENMASK(5, 0)) == 0x11, 100, 100000);
+	if (ret) {
+		dev_err(dev, "pipa-pcie: MHI L0 timeout, LTSSM=%#x\n", val);
+		pipa_pcie_release_l0(guard);
+	} else {
+		dev_info_once(dev, "pipa-pcie: L0 confirmed for MHI resume\n");
+	}
+	return ret;
+}
+
 static void pipa_pcie_gate(struct qcom_pcie *pcie)
 {
 	static const char * const names[] = { "aux", "bus_master", "pipe" };
@@ -2072,6 +2125,7 @@ static void pipa_pcie_gate(struct qcom_pcie *pcie)
 
 	clk_bulk_disable(ARRAY_SIZE(pcie->drv_clks), pcie->drv_clks);
 	pcie->drv_gated = true;
+	pipa_sleep_note(PIPA_GATE, 1);
 	dev_info_once(pcie->pci->dev, "pipa-pcie: DRV dropped AUX/PIPE/master AXI votes\n");
 }
 
@@ -2102,6 +2156,7 @@ static int pipa_pcie_ungate(struct qcom_pcie *pcie)
 		}
 	}
 	pcie->drv_gated = false;
+	pipa_sleep_note(PIPA_RESTORE, err ?: (pcie->drv_failed ? 1 : 0));
 	if (!err)
 		dev_info_once(pcie->pci->dev, "pipa-pcie: DRV clocks restored\n");
 	return err;

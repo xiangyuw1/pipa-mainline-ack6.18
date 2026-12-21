@@ -20,6 +20,7 @@
 
 #include <soc/qcom/rpmh.h>
 #include <soc/qcom/pipa-pcie.h>
+#include <soc/qcom/pipa-sleep.h>
 
 #include "rpmh-internal.h"
 
@@ -493,6 +494,7 @@ int rpmh_flush(struct rpmh_ctrlr *ctrlr)
 write_next_wakeup:
 	rpmh_rsc_write_next_wakeup(ctrlr_to_drv(ctrlr));
 exit:
+	pipa_sleep_flush(ret);
 	spin_unlock(&ctrlr->cache_lock);
 	return ret;
 }

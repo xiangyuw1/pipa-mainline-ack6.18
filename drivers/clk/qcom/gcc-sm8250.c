@@ -11,6 +11,7 @@
 #include <linux/platform_device.h>
 #include <linux/regmap.h>
 #include <soc/qcom/pipa-pcie.h>
+#include <soc/qcom/pipa-sleep.h>
 
 #include <dt-bindings/clock/qcom,gcc-sm8250.h>
 
@@ -3710,5 +3711,26 @@ bool pipa_pcie_only_xo_user(struct clk_hw *xo)
 	       __clk_get_enable_count(gpll0.clkr.hw.clk) == 1 &&
 	       __clk_get_enable_count(gcc_pcie_phy_refgen_clk_src.clkr.hw.clk) == 1 &&
 	       __clk_get_enable_count(gcc_pcie0_phy_refgen_clk.clkr.hw.clk) == 1;
+}
+#endif
+
+#if defined(CONFIG_PIPA_PCIE_DRV) && defined(CONFIG_QCOM_STATS) && defined(CONFIG_TRACEPOINTS)
+/* Sample software votes only. No MMIO or clock tree changes in atomic idle. */
+u32 pipa_sleep_clocks(void)
+{
+	struct clk_branch * const branches[] = {
+		&gcc_pcie_0_aux_clk, &gcc_pcie_phy_aux_clk, &gcc_pcie_0_pipe_clk,
+		&gcc_pcie_0_mstr_axi_clk, &gcc_pcie_0_cfg_ahb_clk,
+		&gcc_pcie_0_slv_axi_clk, &gcc_pcie_0_slv_q2a_axi_clk,
+		&gcc_pcie0_phy_refgen_clk, &gcc_pcie_wifi_clkref_en,
+		&gcc_aggre_noc_pcie_tbu_clk, &gcc_ddrss_pcie_sf_tbu_clk,
+	};
+	u32 mask = 0;
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(branches); i++)
+		if (__clk_get_enable_count(branches[i]->clkr.hw.clk))
+			mask |= BIT(i);
+	return mask;
 }
 #endif

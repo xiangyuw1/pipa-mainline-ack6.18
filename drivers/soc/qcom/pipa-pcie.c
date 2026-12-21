@@ -10,6 +10,7 @@
 #include <linux/timekeeping.h>
 #include <soc/qcom/cmd-db.h>
 #include <soc/qcom/pipa-pcie.h>
+#include <soc/qcom/pipa-sleep.h>
 
 #define DRV_CMD		0xc
 #define DRV_ACK		0xa
@@ -125,20 +126,39 @@ bool pipa_pcie_gate_allowed(struct pci_host_bridge *bridge)
 	return smp_load_acquire(&handed_off) && READ_ONCE(gate_bridge) == bridge;
 }
 
-void pipa_pcie_handoff(struct pci_dev *pdev)
+bool pipa_pcie_drv_ready(void)
+{
+	bool ready;
+
+	if (!READ_ONCE(allow_handoff) || pm_suspend_target_state != PM_SUSPEND_TO_IDLE)
+		return false;
+
+	mutex_lock(&channel_lock);
+	ready = channel && !blocked && !handed_off;
+	mutex_unlock(&channel_lock);
+	return ready;
+}
+
+int pipa_pcie_handoff(struct pci_dev *pdev)
 {
 	int ret;
 
 	if (!READ_ONCE(allow_handoff) || pm_suspend_target_state != PM_SUSPEND_TO_IDLE)
-		return;
+		return -EOPNOTSUPP;
 
 	mutex_lock(&channel_lock);
-	if (!channel || blocked || handed_off)
+	if (!channel || blocked || handed_off) {
+		ret = !channel ? -ENODEV : blocked ? -ESHUTDOWN : -EALREADY;
+		pipa_sleep_note(PIPA_HANDOFF, ret);
 		goto out;
+	}
 
 	xo = pipa_pcie_xo_parent();
-	if (!xo)
+	if (!xo) {
+		ret = -ENOENT;
+		pipa_sleep_note(PIPA_HANDOFF, ret);
 		goto out;
+	}
 
 	/* No config reads once the ADSP takes ownership. */
 	WRITE_ONCE(gate_bridge, NULL);
@@ -148,6 +168,8 @@ void pipa_pcie_handoff(struct pci_dev *pdev)
 		bool rp_ok = pipa_l1ss_enabled(pci_upstream_bridge(pdev), &rp);
 
 		dev_info_once(&pdev->dev, "pipa-aspm: L1SS_CTL1 RP=%#x EP=%#x\n", rp, ep);
+		pipa_sleep_note(PIPA_RP, rp_ok ? rp & 15 : -1);
+		pipa_sleep_note(PIPA_EP, ep_ok ? ep & 15 : -1);
 		if (ep_ok && rp_ok)
 			WRITE_ONCE(gate_bridge, pci_find_host_bridge(pdev->bus));
 		else
@@ -155,6 +177,7 @@ void pipa_pcie_handoff(struct pci_dev *pdev)
 	}
 
 	ret = pipa_drv_send(true);
+	pipa_sleep_note(PIPA_HANDOFF, ret);
 	if (ret) {
 		/* An ACK may have been lost after the remote took ownership. */
 		if (ret == -ETIMEDOUT)
@@ -168,16 +191,18 @@ void pipa_pcie_handoff(struct pci_dev *pdev)
 	dev_info_once(&channel->dev, "pipa-pcie: DRV handoff acknowledged\n");
 out:
 	mutex_unlock(&channel_lock);
+	return ret;
 }
 
-void pipa_pcie_reclaim(void)
+int pipa_pcie_reclaim(void)
 {
-	int ret;
+	int ret = 0;
 
 	mutex_lock(&channel_lock);
 	if (handed_off) {
 		WRITE_ONCE(handed_off, false);
 		ret = pipa_drv_send(false);
+		pipa_sleep_note(PIPA_RECLAIM, ret);
 		if (ret) {
 			blocked = true;
 			dev_err(&channel->dev, "pipa-pcie: DRV reclaim failed %d\n", ret);
@@ -186,6 +211,7 @@ void pipa_pcie_reclaim(void)
 		}
 	}
 	mutex_unlock(&channel_lock);
+	return ret;
 }
 
 /* Last CPU, after tick_freeze(). Never change the running clock tree. */

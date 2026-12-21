@@ -11,6 +11,7 @@
 #include <linux/time.h>
 #include <linux/vmalloc.h>
 #include <soc/qcom/pipa-pcie.h>
+#include <soc/qcom/pipa-sleep.h>
 
 #include "pci.h"
 #include "core.h"
@@ -841,6 +842,10 @@ static int ath11k_pci_power_up(struct ath11k_base *ab)
 	ret = ath11k_mhi_start(ab_pci);
 	if (ret) {
 		ath11k_err(ab, "failed to start mhi: %d\n", ret);
+		if (ab->pipa_pm) {
+			ath11k_pci_msi_disable(ab_pci);
+			ath11k_pci_aspm_restore(ab_pci);
+		}
 		return ret;
 	}
 
@@ -853,6 +858,9 @@ static int ath11k_pci_power_up(struct ath11k_base *ab)
 static void ath11k_pci_power_down(struct ath11k_base *ab, bool is_suspend)
 {
 	struct ath11k_pci *ab_pci = ath11k_pci_priv(ab);
+
+	if (smp_load_acquire(&ab->pipa_offline))
+		return;
 
 	/* restore aspm in case firmware bootup fails */
 	ath11k_pci_aspm_restore(ab_pci);
@@ -1037,6 +1045,8 @@ static int ath11k_pci_probe(struct pci_dev *pdev,
 		switch (soc_hw_version_major) {
 		case 2:
 			ab->hw_rev = ATH11K_HW_QCA6390_HW20;
+			ab->pipa_pm = IS_ENABLED(CONFIG_PIPA_PCIE_DRV) &&
+				      of_machine_is_compatible("xiaomi,pipa");
 			break;
 		default:
 			dev_err(&pdev->dev, "Unsupported QCA6390 SOC hardware version: %d %d\n",
@@ -1259,14 +1269,23 @@ static __maybe_unused int ath11k_pci_pm_suspend(struct device *dev)
 	struct ath11k_base *ab = dev_get_drvdata(dev);
 	int ret;
 
+	if (smp_load_acquire(&ab->pipa_offline))
+		return 0;
+
 	if (test_bit(ATH11K_FLAG_QMI_FAIL, &ab->dev_flags)) {
 		ath11k_dbg(ab, ATH11K_DBG_BOOT, "boot skipping pci suspend as qmi is not initialised\n");
 		return 0;
 	}
 
+	if (!ath11k_pipa_pm_enter(ab))
+		return -EBUSY;
 	ret = ath11k_core_suspend(ab);
-	if (ret)
+	ath11k_pipa_pm_leave(ab);
+	if (ret) {
 		ath11k_warn(ab, "failed to suspend core: %d\n", ret);
+		if (ab->pipa_pm)
+			return ret;
+	}
 
 	return 0;
 }
@@ -1276,15 +1295,29 @@ static __maybe_unused int ath11k_pci_pm_resume(struct device *dev)
 	struct ath11k_base *ab = dev_get_drvdata(dev);
 	int ret;
 
+	if (smp_load_acquire(&ab->pipa_offline))
+		return 0;
+
 	if (test_bit(ATH11K_FLAG_QMI_FAIL, &ab->dev_flags)) {
 		ath11k_dbg(ab, ATH11K_DBG_BOOT, "boot skipping pci resume as qmi is not initialised\n");
 		return 0;
 	}
 
-	ret = ath11k_core_resume(ab);
+	/* Default (hibernation) resume waits for restart_work itself. */
+	if (ab->actual_pm_policy == ATH11K_PM_WOW) {
+		if (!ath11k_pipa_pm_enter(ab))
+			return -EBUSY;
+		ret = ath11k_core_resume(ab);
+		ath11k_pipa_pm_leave(ab);
+	} else {
+		ret = ath11k_core_resume(ab);
+	}
 	if (ret) {
 		ath11k_warn(ab, "failed to resume core: %d, scheduling recovery\n", ret);
-		queue_work(ab->workqueue_aux, &ab->reset_work);
+		if (ab->pipa_pm)
+			ath11k_pipa_queue_reset(ab);
+		else
+			queue_work(ab->workqueue_aux, &ab->reset_work);
 		return 0;
 	}
 
@@ -1296,11 +1329,34 @@ static __maybe_unused int ath11k_pci_pm_suspend_late(struct device *dev)
 	struct ath11k_base *ab = dev_get_drvdata(dev);
 	int ret;
 
+	if (smp_load_acquire(&ab->pipa_offline))
+		return 0;
+
+	if (!ath11k_pipa_pm_enter(ab))
+		return -EBUSY;
 	ret = ath11k_core_suspend_late(ab);
-	if (!ret && ab->hw_rev == ATH11K_HW_QCA6390_HW20 &&
-	    of_machine_is_compatible("xiaomi,pipa") &&
-	    READ_ONCE(ath11k_pci_priv(ab)->mhi_ctrl->dev_state) == MHI_STATE_M3)
-		pipa_pcie_handoff(to_pci_dev(dev));
+	if (ab->hw_rev == ATH11K_HW_QCA6390_HW20 &&
+	    of_machine_is_compatible("xiaomi,pipa")) {
+		if (!ret) {
+			int state = READ_ONCE(ath11k_pci_priv(ab)->mhi_ctrl->dev_state);
+
+			pipa_sleep_note(PIPA_MHI, state);
+			/* A wake already queued before handoff must unwind through
+			 * normal resume. Never give ADSP a non-DRV WoW session.
+			 */
+			if (ab->pipa_m3 && ab->pipa_fast) {
+				if (READ_ONCE(ab->pipa_initial_wake) ||
+				    READ_ONCE(ab->pipa_early_wake))
+					ret = -EBUSY;
+				else
+					ret = pipa_pcie_handoff(to_pci_dev(dev));
+			}
+		}
+		pipa_sleep_note(PIPA_LATE, ret);
+	}
+	ath11k_pipa_pm_leave(ab);
+	if (ret && ab->pipa_pm)
+		return ret;
 	if (ret)
 		ath11k_warn(ab, "failed to late suspend core: %d\n", ret);
 
@@ -1315,11 +1371,15 @@ static __maybe_unused int ath11k_pci_pm_resume_early(struct device *dev)
 	struct ath11k_base *ab = dev_get_drvdata(dev);
 	int ret;
 
+	if (smp_load_acquire(&ab->pipa_offline))
+		return 0;
+
 	if (ab->hw_rev == ATH11K_HW_QCA6390_HW20 &&
 	    of_machine_is_compatible("xiaomi,pipa"))
-		pipa_pcie_reclaim();
+		ab->pipa_reclaim_error = pipa_pcie_reclaim();
 
 	ret = ath11k_core_resume_early(ab);
+	pipa_sleep_note(PIPA_EARLY, ret);
 	if (ret)
 		ath11k_warn(ab, "failed to early resume core: %d\n", ret);
 
