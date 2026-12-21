@@ -9,6 +9,7 @@
  */
 
 #include <linux/clk.h>
+#include <soc/qcom/pipa-pcie.h>
 #include <linux/crc8.h>
 #include <linux/debugfs.h>
 #include <linux/delay.h>
@@ -292,6 +293,11 @@ struct qcom_pcie {
 	struct dentry *debugfs;
 	struct list_head ports;
 	bool suspended;
+#ifdef CONFIG_PIPA_PCIE_DRV
+	struct clk_bulk_data drv_clks[5];
+	bool drv_gated;
+	bool drv_failed;
+#endif
 	bool use_pm_opp;
 };
 
@@ -2035,6 +2041,73 @@ err_pm_runtime_put:
 	return ret;
 }
 
+#ifdef CONFIG_PIPA_PCIE_DRV
+static void pipa_pcie_gate(struct qcom_pcie *pcie)
+{
+	static const char * const names[] = { "aux", "bus_master", "pipe" };
+	struct qcom_pcie_resources_2_7_0 *res = &pcie->res.v2_7_0;
+	struct qcom_pcie_port *port;
+	int i, j;
+
+	if (pcie->drv_failed || !pipa_pcie_gate_allowed(pcie->pci->pp.bridge) ||
+	    pcie->cfg != &cfg_1_9_0 || !list_is_singular(&pcie->ports))
+		return;
+
+	port = list_first_entry(&pcie->ports, struct qcom_pcie_port, list);
+	if (!port->phy || !pipa_pcie_phy_clocks(port->phy, &pcie->drv_clks[3]))
+		return;
+
+	/* Keep CFG and slave AXI for late MSI accesses, and the reference
+	 * and TBU votes as in the downstream DRV path. Keep clocks prepared
+	 * so resume never needs to reconfigure the PHY or retrain the link.
+	 */
+	for (i = 0; i < ARRAY_SIZE(names); i++) {
+		for (j = 0; j < res->num_clks; j++)
+			if (res->clks[j].id && !strcmp(names[i], res->clks[j].id))
+				break;
+		if (j == res->num_clks)
+			return;
+		pcie->drv_clks[i] = res->clks[j];
+	}
+
+	clk_bulk_disable(ARRAY_SIZE(pcie->drv_clks), pcie->drv_clks);
+	pcie->drv_gated = true;
+	dev_info_once(pcie->pci->dev, "pipa-pcie: DRV dropped AUX/PIPE/master AXI votes\n");
+}
+
+static int pipa_pcie_ungate(struct qcom_pcie *pcie)
+{
+	int i, ret, err = 0;
+
+	if (!pcie->drv_gated)
+		return 0;
+
+	/* Do not roll back healthy clocks if a different branch fails. */
+	for (i = 0; i < ARRAY_SIZE(pcie->drv_clks); i++) {
+		struct clk_bulk_data *clk = &pcie->drv_clks[i];
+
+		ret = clk_enable(clk->clk);
+		if (ret) {
+			/* Keep all votes on subsequent cycles, even if retry works. */
+			pcie->drv_failed = true;
+			dev_warn(pcie->pci->dev, "pipa-pcie: retrying %s, gating disabled\n",
+				 clk->id);
+			udelay(10);
+			ret = clk_enable(clk->clk);
+		}
+		if (ret) {
+			dev_err(pcie->pci->dev, "pipa-pcie: %s restore failed: %d\n",
+				clk->id, ret);
+			err = ret;
+		}
+	}
+	pcie->drv_gated = false;
+	if (!err)
+		dev_info_once(pcie->pci->dev, "pipa-pcie: DRV clocks restored\n");
+	return err;
+}
+#endif
+
 static int qcom_pcie_suspend_noirq(struct device *dev)
 {
 	struct qcom_pcie *pcie;
@@ -2092,18 +2165,25 @@ static int qcom_pcie_suspend_noirq(struct device *dev)
 		if (pcie->use_pm_opp)
 			dev_pm_opp_set_opp(pcie->pci->dev, NULL);
 	}
+#ifdef CONFIG_PIPA_PCIE_DRV
+	if (!ret && !pcie->suspended)
+		pipa_pcie_gate(pcie);
+#endif
 	return ret;
 }
 
 static int qcom_pcie_resume_noirq(struct device *dev)
 {
 	struct qcom_pcie *pcie;
-	int ret;
+	int ret, clk_err = 0;
 
 	pcie = dev_get_drvdata(dev);
 	if (!pcie)
 		return 0;
 
+#ifdef CONFIG_PIPA_PCIE_DRV
+	clk_err = pipa_pcie_ungate(pcie);
+#endif
 	if (pm_suspend_target_state != PM_SUSPEND_MEM) {
 		ret = icc_enable(pcie->icc_cpu);
 		if (ret) {
@@ -2111,6 +2191,9 @@ static int qcom_pcie_resume_noirq(struct device *dev)
 			return ret;
 		}
 	}
+
+	if (clk_err)
+		return clk_err;
 
 	if (pcie->suspended) {
 		ret = qcom_pcie_host_init(&pcie->pci->pp);

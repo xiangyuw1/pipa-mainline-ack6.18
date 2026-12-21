@@ -10,6 +10,7 @@
 #include <linux/of.h>
 #include <linux/time.h>
 #include <linux/vmalloc.h>
+#include <soc/qcom/pipa-pcie.h>
 
 #include "pci.h"
 #include "core.h"
@@ -902,6 +903,20 @@ static int ath11k_pci_start(struct ath11k_base *ab)
 	else
 		ath11k_info(ab, "leaving PCI ASPM disabled to avoid MHI M2 problems\n");
 
+	/* Power sequencing can enumerate the endpoint after the RC's
+	 * one-shot ASPM walk. Apply Pipa's L1-only policy after FW boot.
+	 */
+	if (IS_ENABLED(CONFIG_PIPA_PCIE_DRV) &&
+	    ab->hw_rev == ATH11K_HW_QCA6390_HW20 &&
+	    of_machine_is_compatible("xiaomi,pipa") &&
+	    test_bit(ATH11K_FLAG_MULTI_MSI_VECTORS, &ab->dev_flags)) {
+		int ret = pci_enable_link_state(ab_pci->pdev,
+						PCIE_LINK_STATE_ALL & ~PCIE_LINK_STATE_L0S);
+
+		if (ret)
+			ath11k_warn(ab, "pipa-aspm: L1SS policy failed: %d\n", ret);
+	}
+
 	if (ab->hw_rev == ATH11K_HW_QCA6390_HW20 &&
 	    of_machine_is_compatible("xiaomi,pipa") &&
 	    !pcie_capability_read_word(ab_pci->pdev, PCI_EXP_LNKCTL, &ctl))
@@ -1282,6 +1297,10 @@ static __maybe_unused int ath11k_pci_pm_suspend_late(struct device *dev)
 	int ret;
 
 	ret = ath11k_core_suspend_late(ab);
+	if (!ret && ab->hw_rev == ATH11K_HW_QCA6390_HW20 &&
+	    of_machine_is_compatible("xiaomi,pipa") &&
+	    READ_ONCE(ath11k_pci_priv(ab)->mhi_ctrl->dev_state) == MHI_STATE_M3)
+		pipa_pcie_handoff(to_pci_dev(dev));
 	if (ret)
 		ath11k_warn(ab, "failed to late suspend core: %d\n", ret);
 
@@ -1295,6 +1314,10 @@ static __maybe_unused int ath11k_pci_pm_resume_early(struct device *dev)
 {
 	struct ath11k_base *ab = dev_get_drvdata(dev);
 	int ret;
+
+	if (ab->hw_rev == ATH11K_HW_QCA6390_HW20 &&
+	    of_machine_is_compatible("xiaomi,pipa"))
+		pipa_pcie_reclaim();
 
 	ret = ath11k_core_resume_early(ab);
 	if (ret)
