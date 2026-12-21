@@ -3,6 +3,8 @@
  * Copyright (c) 2012-2016, The Linux Foundation. All rights reserved.
  * Copyright (C) 2017 Linaro Ltd.
  */
+#include <linux/dma-buf.h>
+#include <linux/module.h>
 #include <linux/idr.h>
 #include <linux/list.h>
 #include <linux/mutex.h>
@@ -1492,6 +1494,13 @@ int venus_helper_vb2_buf_prepare(struct vb2_buffer *vb)
 	    vb2_plane_size(vb, 0) < inst->input_buf_size)
 		return -EINVAL;
 
+	if (vb->memory == VB2_MEMORY_DMABUF && vb->planes[0].dbuf) {
+		enum dma_data_direction dir =
+			V4L2_TYPE_IS_OUTPUT(vb->vb2_queue->type) ?
+			DMA_TO_DEVICE : DMA_FROM_DEVICE;
+		dma_buf_end_cpu_access(vb->planes[0].dbuf, dir);
+	}
+
 	return 0;
 }
 EXPORT_SYMBOL_GPL(venus_helper_vb2_buf_prepare);
@@ -1878,3 +1887,5 @@ int venus_helper_set_stride(struct venus_inst *inst,
 	return hfi_session_set_property(inst, ptype, &plane_actual_info);
 }
 EXPORT_SYMBOL_GPL(venus_helper_set_stride);
+
+MODULE_IMPORT_NS("DMA_BUF");
