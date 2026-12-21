@@ -1,6 +1,0 @@
-id=pipa_hdr_composer
-name=Pipa HDR composer advertisement
-version=1.0
-versionCode=1
-author=Pipa local build
-description=Turns on the drm_hwcomposer colour-pipeline mode at boot so the mainline DPU connector EDID and plane color pipeline reach SurfaceFlinger (HDR10 / HLG / DCI-P3 / Display-P3). Vendor properties only, no partition writes.

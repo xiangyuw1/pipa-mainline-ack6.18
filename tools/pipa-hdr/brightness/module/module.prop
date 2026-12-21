@@ -1,6 +1,0 @@
-id=pipa_hdr_brightness
-name=Pipa HDR brightness (display 0)
-version=1.2
-versionCode=3
-author=Pipa
-description=Enable 2.25x HDR brightness mapping on the Pipa ACK display with vendor HBM thresholds.
